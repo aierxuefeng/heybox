@@ -1,0 +1,30 @@
+name: Heybox Daily Sign
+
+on:
+  schedule:
+    - cron: '17 22 * * *'
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heybox-daily-sign
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Run daily tasks
+        env:
+          heybox_ck: ${{ secrets.HEYBOX_CK }}
+        run: node heybox_sign.js
