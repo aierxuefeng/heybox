@@ -40,6 +40,11 @@ const SHARE_TASK_SETTLE_MS = 2200;
 const TASK_LIST_ERROR_CODE = "HEYBOX_TASK_LIST_INVALID";
 const DAILY_SHARE_TASK_IDS = Object.freeze(["1", "19", "31"]);
 
+// 账号被平台限制发帖等场景：这类任务永远完不成，但不是脚本/凭据故障。
+// 命中后仅跳过该任务，不把它算进失败，避免整次签到被判定为失败。
+// 平台一旦恢复权限，任务会正常完成并重新计入。
+const PERMISSION_DENIED_RE = /无法使用该功能|账号无权限|权限不足|没有权限|无权限使用|功能未开放/;
+
 const FEEDS_QUERY_BASE = Object.freeze({
   pull: "1",
   is_first: "1",
@@ -449,6 +454,7 @@ async function runAccount(account, runtime) {
   const unsupported = new Set();
   const done = new Set();
   const failed = new Set();
+  const permissionDenied = new Set();
   // 支持所有已实现的任务类型（每日任务 + time_limit 任务）
   const allTasks = snapshot.tasks.filter(
     (task) => isDailyTask(task) || TASK_HANDLERS[task.taskId],
@@ -474,6 +480,13 @@ async function runAccount(account, runtime) {
       continue;
     }
 
+    // 账号被平台限制发帖：跳过且不计入失败，其余失败照常上报
+    if (!result.ok && PERMISSION_DENIED_RE.test(result.message || "")) {
+      permissionDenied.add(key);
+      account.log(`${latestTask.title}: 账号无权限使用此功能，已跳过（不影响签到结果）`);
+      continue;
+    }
+
     snapshot = result.snapshot || await fetchCurrentSnapshot();
     const after = findTaskByKey(snapshot, key);
     if (result.ok && after && after.state === FINISH_STATE) {
@@ -495,9 +508,12 @@ async function runAccount(account, runtime) {
   for (const task of finalTasks) {
     if (task.state === FINISH_STATE && !failed.has(taskKey(task))) done.add(taskKey(task));
   }
-  const waiting = finalTasks.filter((task) => task.state !== FINISH_STATE);
+  // 账号无权限的任务永远完不成，从"未完成"里剔除，避免整体判定失败
+  const waiting = finalTasks.filter(
+    (task) => task.state !== FINISH_STATE && !permissionDenied.has(taskKey(task)),
+  );
   account.log(
-    `任务汇总: 完成${done.size}个${waiting.length ? `，未完成${waiting.length}个` : ""}${failed.size ? `，执行失败${failed.size}个` : ""}，当前H币=${snapshot.coin || "未知"}`,
+    `任务汇总: 完成${done.size}个${waiting.length ? `，未完成${waiting.length}个` : ""}${failed.size ? `，执行失败${failed.size}个` : ""}${permissionDenied.size ? `，无权限跳过${permissionDenied.size}个` : ""}，当前H币=${snapshot.coin || "未知"}`,
     { notify: true },
   );
   return { ok: waiting.length === 0 && failed.size === 0, doneCount: done.size };
