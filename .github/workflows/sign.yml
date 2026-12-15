@@ -1,9 +1,8 @@
 name: Heybox Daily Sign
 
+# 只保留手动触发入口：每天两次的自动签到由 Cloudflare Worker 通过 API 触发。
+# GitHub 自带的 schedule 会严重延迟并在随机时间触发，产生无谓的失败告警，故移除。
 on:
-  schedule:
-    - cron: '17 22 * * *'
-    - cron: '23 4 * * *'
   workflow_dispatch:
 
 permissions:
