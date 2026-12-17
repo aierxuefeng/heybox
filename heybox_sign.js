@@ -287,8 +287,15 @@ async function executeSign(client) {
   }
   const firstState = tools.toText(signResp?.result?.state);
   if (firstState === "ignore") return { ok: true, message: "今日已签到" };
-  await tools.sleep(800);
-  const finalPayload = await client.getJson(PATH_STATE);
+  // 签到状态异步落库：刚提交时 state 常为 waiting，等几秒才变 ok。
+  // 轮询等待，避免把 waiting 误判成执行失败（会造成假告警）。
+  let finalPayload;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await tools.sleep(attempt === 0 ? 800 : 2500);
+    finalPayload = await client.getJson(PATH_STATE);
+    const st = tools.toText(finalPayload?.result?.state);
+    if (st === OK_STATE || st === "ignore") break;
+  }
   const status = tools.toText(finalPayload?.status);
   const result = finalPayload?.result || {};
   const state = tools.toText(result.state);
